@@ -344,6 +344,30 @@ def _gateway_call(vm: VeroMesh, sc: dict) -> tuple[str, dict, str | None]:
     return text, d, m.group(0) if m else None
 
 
+def _flow_mismatches(vm: VeroMesh, kind: str) -> dict[str, list[str]]:
+    try:
+        flows = vm.get("/flows")
+    except NotYet:
+        raise NotYet("needs system flows (GET /api/v1/flows): declared from the CMDB, observed from lineage") from None
+    if not flows.get("observed") and not flows.get("declared"):
+        raise NotYet("needs flows: the CMDB connector's declared flows and dbt's lineage with each source's system")
+    out: dict[str, list[str]] = {}
+    for m in flows["mismatches"]:
+        if m["kind"] == kind:
+            out.setdefault(m["from"], []).append(m["to"])
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def undeclared_flows(vm: VeroMesh, sc: dict) -> dict:
+    """Flows lineage shows that nothing declares (VeroMesh's undeclared-flow)."""
+    return {"undeclared": _flow_mismatches(vm, "undeclared-flow")}
+
+
+def stale_declared_flows(vm: VeroMesh, sc: dict) -> dict:
+    """Declared flows lineage contradicts (VeroMesh's declared-flow-not-observed)."""
+    return {"stale": _flow_mismatches(vm, "declared-flow-not-observed")}
+
+
 def gateway_allowed(vm: VeroMesh, sc: dict) -> dict:
     """The agent's call through the gateway: what was decided, and whether it reached the ERP."""
     after = _last_received(vm)
@@ -405,6 +429,8 @@ ANSWERERS: dict[str, Callable[[VeroMesh, dict], dict]] = {
     "reorganization": missing("needs organization units (Workday supervisory organizations) in the model"),
     "vacant-owner": missing("needs KPIs and their owners (the governance workbook or catalog) in the model"),
     "semantic-context": missing("needs the semantic layer (Stardog) and catalog connectors"),
+    "undeclared-flows": undeclared_flows,
+    "stale-declared-flows": stale_declared_flows,
     "gateway-allowed": gateway_allowed,
     "gateway-held": gateway_held,
     "gateway-not-offered": gateway_not_offered,

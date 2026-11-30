@@ -15,7 +15,15 @@ Quirks, each recorded as a defect:
 - duplicate-ci: one application is in the CMDB twice under different names;
 - owner-is-leaver: the CMDB's owners are updated monthly, so an owner who left still
   owns the application (or capability) for a while;
-- capability-owner-vacant: a capability whose owner role no one fills has no owned_by.
+- capability-owner-vacant: a capability whose owner role no one fills has no owned_by;
+- flow-undeclared: one real data flow (a system the lakehouse loads data from) has no
+  Sends data to relationship, so it is undeclared;
+- flow-stale: a Sends data to relationship between two systems no data moves between (an
+  interface switched off and never removed from the CMDB).
+
+The data flows the CMDB records are Sends data to::Receives data from relationships between
+business applications (the sending application as parent): one from each system the
+lakehouse loads data from (a bronze asset's source system) to the lakehouse.
 
 Enterprise Architecture's business capability map is cmdb_ci_business_capability (name,
 parent, owned_by), from the profile's EA_CAPABILITIES, and the applications that support each
@@ -43,6 +51,25 @@ USER_SYNC_DAYS = 7  # HR -> sys_user
 CMDB_OWNER_SYNC_DAYS = 30  # owners in the CMDB are reviewed monthly
 NO_TECH_OWNER = "SEM"  # the application that lost its managed_by
 DUPLICATE = ("EHR", "Epic")  # an application entered twice, under this second name
+SENDS = "Sends data to::Receives data from"
+UNDECLARED_FROM = "ERP"  # flow-undeclared: this system's flow to the lakehouse is missing
+STALE_FLOW = ("EHR", "ERP")  # flow-stale: declared, and nothing moves between them
+LAKEHOUSE = "LAKE"
+
+
+def true_flows(truth) -> list[tuple[str, str]]:
+    """The system-to-system flows that exist: each system the lakehouse loads from, to it."""
+    if LAKEHOUSE not in truth.systems:
+        return []
+    return sorted(
+        {
+            (a.source_system, LAKEHOUSE)
+            for a in truth.assets.values()
+            if a.layer == "bronze" and a.source_system in truth.systems and a.source_system != LAKEHOUSE
+        }
+    )
+
+
 INSTALLED, RETIRED = "1", "7"
 CRITICALITY = {
     "1 - most critical": "1 - most critical",
@@ -85,7 +112,7 @@ class ServiceNow(SourceSystem):
         }
         user_id = lambda pid: self.sys_id("user", pid)  # noqa: E731
         rel_type = {}
-        for name in ("Runs on::Runs", "Provided by::Provides"):
+        for name in ("Runs on::Runs", "Provided by::Provides", SENDS):
             rel_type[name] = self.sys_id("reltype", name)
             tables["cmdb_rel_type"][rel_type[name]] = {"sys_id": rel_type[name], "name": name}
         for u in t.units.values():
@@ -247,6 +274,35 @@ class ServiceNow(SourceSystem):
                 "parent": self.ref("cmdb_ci_business_capability", self.sys_id("cap", cap)),
                 "child": self.ref("cmdb_ci_business_app", self.sys_id("app", system)),
                 "type": self.ref("cmdb_rel_type", rel_type["Provided by::Provides"]),
+            }
+        flows = true_flows(t)
+        if self.on("flow-undeclared") and (UNDECLARED_FROM, LAKEHOUSE) in flows:
+            flows.remove((UNDECLARED_FROM, LAKEHOUSE))
+            defects.append(
+                defect(
+                    "flow-undeclared",
+                    self.name,
+                    {"from": UNDECLARED_FROM, "to": LAKEHOUSE},
+                    "the lakehouse loads data from this system, and the CMDB records no flow",
+                )
+            )
+        if self.on("flow-stale") and all(s in t.systems for s in STALE_FLOW):
+            flows.append(STALE_FLOW)
+            defects.append(
+                defect(
+                    "flow-stale",
+                    self.name,
+                    {"from": STALE_FLOW[0], "to": STALE_FLOW[1]},
+                    "the CMDB records a flow no data moves along (an interface switched off)",
+                )
+            )
+        for src, dst in flows:
+            rid = self.sys_id("sends", src, dst)
+            tables["cmdb_rel_ci"][rid] = {
+                "sys_id": rid,
+                "parent": self.ref("cmdb_ci_business_app", self.sys_id("app", src)),
+                "child": self.ref("cmdb_ci_business_app", self.sys_id("app", dst)),
+                "type": self.ref("cmdb_rel_type", rel_type[SENDS]),
             }
         if self.on("duplicate-ci"):
             dup_of, dup_name = DUPLICATE

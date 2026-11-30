@@ -205,6 +205,27 @@ def scenarios(t: Truth, systems: dict) -> list[dict]:
             ),
         },
     )
+
+    def flows(kind: str) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for d in by_kind.get(kind, []):
+            out.setdefault(d["about"]["from"], []).append(d["about"]["to"])
+        return {k: sorted(v) for k, v in out.items()}
+
+    add(
+        "undeclared-flows",
+        2,
+        "Data flows lineage shows between systems that the CMDB does not record",
+        "Which systems send data to which others, by lineage, with no flow declared?",
+        {"undeclared": flows("flow-undeclared")},
+    )
+    add(
+        "stale-declared-flows",
+        2,
+        "Flows the CMDB records between systems that lineage shows no data moving between",
+        "Which declared flows does lineage contradict?",
+        {"stale": flows("flow-stale")},
+    )
     head_cinf, head_data = t.head_of("CINF"), t.head_of("DATA")
     add(
         "reorganization",

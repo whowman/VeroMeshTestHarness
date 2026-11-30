@@ -1,7 +1,8 @@
 """dbt over the lakehouse: the artifacts a dbt run leaves, as DataHub and connectors read
 them (/dbt/manifest.json, /dbt/run_results.json, /dbt/catalog.json).
 
-The project's sources are the bronze tables; its models are the silver and gold tables,
+The project's sources are the bronze tables, each naming the system it is loaded from in
+``meta.source_system`` (by its name in the CMDB); its models are the silver and gold tables,
 with the lakehouse's lineage as their dependencies, each column's classification and
 the asset's owner in ``meta``, and not_null and unique tests on their key columns. The
 KPIs are its metrics (the dbt Semantic Layer), each depending on the table it is computed
@@ -52,7 +53,16 @@ class Dbt(SourceSystem):
                 "relation_name": f"`{cat}`.`{sch}`.`{tbl}`",
             }
             if a.layer == "bronze":
-                sources[ids[a.name]] = {"unique_id": ids[a.name], "resource_type": "source", "source_name": f"{cat}_{sch}", **common}
+                # where the data is loaded from: the source system, by the name the CMDB gives it
+                origin = t.systems[a.source_system].name if a.source_system in t.systems else a.source_system
+                meta = {**common["meta"], "source_system": origin}
+                sources[ids[a.name]] = {
+                    "unique_id": ids[a.name],
+                    "resource_type": "source",
+                    "source_name": f"{cat}_{sch}",
+                    **common,
+                    "meta": meta,
+                }
                 continue
             ups = [ids[s] for s, d in t.lineage if d == a.name]
             nodes[ids[a.name]] = {
